@@ -1,0 +1,19 @@
+{
+  "name": "elder-steward-backend",
+  "version": "1.0.0",
+  "description": "山区养老管家上门服务管理系统后端",
+  "main": "app.js",
+  "scripts": {
+    "start": "node app.js",
+    "dev": "node app.js",
+    "init-db": "node scripts/init-db.js",
+    "seed": "node scripts/seed.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "better-sqlite3": "^11.0.0",
+    "cors": "^2.8.5",
+    "morgan": "^1.10.0",
+    "dayjs": "^1.11.10"
+  }
+}
