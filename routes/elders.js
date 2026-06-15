@@ -1,7 +1,10 @@
 const express = require("express");
 const router = express.Router();
 const db = require("../models/db");
-const { calculateAttentionLevel } = require("../middleware/attention");
+const {
+  calculateAttentionLevel,
+  rescheduleElderPlans,
+} = require("../middleware/attention");
 
 const freqTextMap = {
   daily: "每日1次",
@@ -244,6 +247,13 @@ router.put("/:id", (req, res) => {
     req.params.id,
   );
 
+  const levelChanged = levelResult.level !== existing.attention_level;
+  const freqChanged = levelResult.freq !== existing.required_visit_freq;
+
+  if (levelChanged || freqChanged) {
+    rescheduleElderPlans(db, req.params.id, levelResult.freq);
+  }
+
   res.json({
     code: 0,
     message: "更新成功",
@@ -251,7 +261,8 @@ router.put("/:id", (req, res) => {
       attention_level: levelResult.level,
       attention_level_label: levelResult.label,
       required_visit_freq: levelResult.freq,
-      level_changed: levelResult.level !== existing.attention_level,
+      level_changed: levelChanged,
+      freq_changed: freqChanged,
     },
   });
 });

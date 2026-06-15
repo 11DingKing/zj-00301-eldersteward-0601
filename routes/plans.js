@@ -2,6 +2,12 @@ const express = require("express");
 const router = express.Router();
 const db = require("../models/db");
 const dayjs = require("dayjs");
+const {
+  FREQ_DAYS_MAP,
+  FREQ_SERVICES_MAP,
+  TIME_SLOTS,
+  FREQ_LABEL_MAP,
+} = require("../middleware/attention");
 
 const statusTextMap = {
   scheduled: "已排期",
@@ -239,33 +245,6 @@ router.post("/batch-weekly", (req, res) => {
 
   const elders = db.prepare(elderSql).all(...elderParams);
 
-  const freqDaysMap = {
-    daily: [0, 2, 4],
-    semiweekly: [0, 2, 4],
-    weekly: [2],
-    biweekly: [3],
-  };
-  const freqServicesMap = {
-    daily: [
-      "血压测量,用药提醒,陪聊",
-      "血压测量,清洁卫生,助餐",
-      "血压测量,用药提醒,剪指甲,陪聊",
-    ],
-    semiweekly: [
-      "血压测量,理发,剪指甲,陪聊",
-      "血压测量,代购,用药提醒",
-      "血压测量,清洁卫生,陪聊",
-    ],
-    weekly: ["血压测量,理发,剪指甲,代购,陪聊"],
-    biweekly: ["血压测量,剪指甲,代购,陪聊"],
-  };
-  const timeSlots = [
-    "上午 8:00-9:30",
-    "上午 9:30-11:00",
-    "下午 14:00-15:30",
-    "下午 15:30-17:00",
-  ];
-
   const insertPlan = db.prepare(`
     INSERT INTO visit_plans (elder_id, steward_id, plan_date, plan_week, time_slot, status, scheduled_services, notes)
     VALUES (?, ?, ?, ?, ?, 'scheduled', ?, ?)
@@ -290,13 +269,14 @@ router.post("/batch-weekly", (req, res) => {
         db
           .prepare("SELECT id FROM stewards WHERE village_id = ? LIMIT 1")
           .get(elder.village_id).id;
-      const days = freqDaysMap[elder.required_visit_freq] || [2];
+      const days = FREQ_DAYS_MAP[elder.required_visit_freq] || [2];
       const services =
-        freqServicesMap[elder.required_visit_freq] || freqServicesMap.weekly;
+        FREQ_SERVICES_MAP[elder.required_visit_freq] ||
+        FREQ_SERVICES_MAP.weekly;
 
       for (let d = 0; d < days.length; d++) {
         const planDate = weekStart.add(days[d], "day").format("YYYY-MM-DD");
-        const timeSlot = timeSlots[(i + d) % timeSlots.length];
+        const timeSlot = TIME_SLOTS[(i + d) % TIME_SLOTS.length];
         const svc = services[d % services.length];
 
         const exists = db
@@ -315,7 +295,7 @@ router.post("/batch-weekly", (req, res) => {
           planWeek,
           timeSlot,
           svc,
-          `按周排期，关注等级${elder.attention_level}级自动排期`,
+          `按周排期，关注等级${elder.attention_level}级，${FREQ_LABEL_MAP[elder.required_visit_freq] || elder.required_visit_freq}`,
         );
         count++;
       }

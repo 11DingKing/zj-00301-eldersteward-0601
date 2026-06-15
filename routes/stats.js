@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const db = require("../models/db");
 const dayjs = require("dayjs");
+const { FREQ_EXPECTED_PER_WEEK } = require("../middleware/attention");
 
 router.get("/overview", (req, res) => {
   const { start_date, end_date } = req.query;
@@ -232,6 +233,59 @@ router.get("/villages", (req, res) => {
         : 0,
   }));
 
+  const thisWeekStart = dayjs().startOf("week").format("YYYY-MM-DD");
+  const thisWeekEnd = dayjs().endOf("week").format("YYYY-MM-DD");
+
+  for (const village of data) {
+    const eldersWithPlans = db
+      .prepare(
+        `
+      SELECT e.id, e.name, e.attention_level, e.required_visit_freq,
+        al.name as attention_level_name,
+        COUNT(CASE WHEN vp.status != 'cancelled' AND vp.plan_date BETWEEN ? AND ? THEN 1 END) as current_week_plans
+      FROM elders e
+      LEFT JOIN attention_level_configs al ON e.attention_level = al.level
+      LEFT JOIN visit_plans vp ON e.id = vp.elder_id
+      WHERE e.village_id = ?
+      GROUP BY e.id
+    `,
+      )
+      .all(thisWeekStart, thisWeekEnd, village.id);
+
+    village.freq_mismatch_elders = eldersWithPlans
+      .filter(
+        (el) =>
+          el.attention_level >= 2 &&
+          el.current_week_plans <
+            (FREQ_EXPECTED_PER_WEEK[el.required_visit_freq] || 1),
+      )
+      .map((el) => ({
+        id: el.id,
+        name: el.name,
+        attention_level: el.attention_level,
+        attention_level_name: el.attention_level_name,
+        required_visit_freq: el.required_visit_freq,
+        expected_plans_per_week:
+          FREQ_EXPECTED_PER_WEEK[el.required_visit_freq] || 1,
+        current_week_plans: el.current_week_plans,
+      }));
+
+    village.freq_mismatch_count = village.freq_mismatch_elders.length;
+
+    const highAttentionElders = eldersWithPlans.filter(
+      (el) => el.attention_level >= 2,
+    );
+    const adequateCount = highAttentionElders.filter(
+      (el) =>
+        el.current_week_plans >=
+        (FREQ_EXPECTED_PER_WEEK[el.required_visit_freq] || 1),
+    ).length;
+    village.freq_adequacy_rate =
+      highAttentionElders.length > 0
+        ? Math.round((adequateCount / highAttentionElders.length) * 1000) / 10
+        : 100;
+  }
+
   res.json({ code: 0, data });
 });
 
@@ -375,7 +429,7 @@ router.get("/errands", (req, res) => {
   res.json({ code: 0, data });
 });
 
-router.get("/stewards", (req, res) => {
+router.get("/villages/:id", (req, res) => {
   const { start_date, end_date } = req.query;
 
   const now = dayjs();
@@ -413,13 +467,37 @@ router.get("/stewards", (req, res) => {
     .prepare(
       `
     SELECT e.id, e.name, e.age, e.gender, e.is_living_alone, e.attention_level,
-      e.is_disabled, e.disability_level,
+      e.is_disabled, e.disability_level, e.required_visit_freq,
+      al.name as attention_level_name,
       (SELECT COUNT(*) FROM visit_plans vp WHERE vp.elder_id = e.id AND vp.plan_date BETWEEN ? AND ? AND vp.status IN ('visited', 'abnormal_pending', 'followed_up')) as visit_count,
       (SELECT COUNT(*) FROM abnormal_followups af WHERE af.elder_id = e.id AND af.status IN ('pending', 'in_progress')) as pending_followups
-    FROM elders e WHERE e.village_id = ? ORDER BY e.attention_level DESC
+    FROM elders e
+    LEFT JOIN attention_level_configs al ON e.attention_level = al.level
+    WHERE e.village_id = ? ORDER BY e.attention_level DESC
   `,
     )
     .all(s, e, req.params.id);
+
+  const thisWeekStart = dayjs().startOf("week").format("YYYY-MM-DD");
+  const thisWeekEnd = dayjs().endOf("week").format("YYYY-MM-DD");
+
+  const eldersWithWeekPlans = db
+    .prepare(
+      `
+    SELECT e.id, e.required_visit_freq,
+      COUNT(CASE WHEN vp.status != 'cancelled' AND vp.plan_date BETWEEN ? AND ? THEN 1 END) as current_week_plans
+    FROM elders e
+    LEFT JOIN visit_plans vp ON e.id = vp.elder_id
+    WHERE e.village_id = ?
+    GROUP BY e.id
+  `,
+    )
+    .all(thisWeekStart, thisWeekEnd, req.params.id);
+
+  const weekPlanMap = {};
+  for (const ep of eldersWithWeekPlans) {
+    weekPlanMap[ep.id] = ep;
+  }
 
   const dailyVisits = db
     .prepare(
@@ -434,6 +512,30 @@ router.get("/stewards", (req, res) => {
     )
     .all(req.params.id, s, e);
 
+  const eldersData = elders.map((ed) => {
+    const wp = weekPlanMap[ed.id] || {};
+    const expectedWeek = FREQ_EXPECTED_PER_WEEK[ed.required_visit_freq] || 1;
+    const actualWeek = wp.current_week_plans || 0;
+    return {
+      ...ed,
+      visit_count: ed.visit_count || 0,
+      pending_followups: ed.pending_followups || 0,
+      required_visit_freq: ed.required_visit_freq,
+      attention_level_name: ed.attention_level_name,
+      current_week_plans: actualWeek,
+      expected_plans_per_week: expectedWeek,
+      freq_mismatch: ed.attention_level >= 2 && actualWeek < expectedWeek,
+    };
+  });
+
+  const highAttentionElders = eldersData.filter(
+    (ed) => ed.attention_level >= 2,
+  );
+  const adequateCount = highAttentionElders.filter(
+    (ed) => !ed.freq_mismatch,
+  ).length;
+  const freqMismatchElders = eldersData.filter((ed) => ed.freq_mismatch);
+
   res.json({
     code: 0,
     data: {
@@ -445,12 +547,15 @@ router.get("/stewards", (req, res) => {
         disabled_elders: stats.disabled_elders || 0,
         steward_count: stats.steward_count || 0,
         doctor_count: stats.doctor_count || 0,
+        freq_mismatch_count: freqMismatchElders.length,
+        freq_adequacy_rate:
+          highAttentionElders.length > 0
+            ? Math.round((adequateCount / highAttentionElders.length) * 1000) /
+              10
+            : 100,
       },
-      elders: elders.map((ed) => ({
-        ...ed,
-        visit_count: ed.visit_count || 0,
-        pending_followups: ed.pending_followups || 0,
-      })),
+      elders: eldersData,
+      freq_mismatch_elders: freqMismatchElders,
       daily_visits: dailyVisits,
     },
   });
