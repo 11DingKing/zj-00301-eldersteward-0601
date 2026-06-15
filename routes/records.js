@@ -93,7 +93,23 @@ router.get("/:id", (req, res) => {
     )
     .all(row.id);
 
-  res.json({ code: 0, data: { ...row, followups } });
+  const errandOrders = db
+    .prepare(
+      `
+    SELECT eo.*, 
+      (SELECT COUNT(*) FROM errand_items WHERE errand_order_id = eo.id) as item_count,
+      (SELECT COUNT(*) FROM errand_items WHERE errand_order_id = eo.id AND is_fulfilled = 1) as fulfilled_count
+    FROM errand_orders eo
+    WHERE eo.visit_record_id = ?
+    ORDER BY eo.created_at DESC
+  `,
+    )
+    .all(row.id);
+
+  res.json({
+    code: 0,
+    data: { ...row, followups, errand_orders: errandOrders },
+  });
 });
 
 router.post("/", (req, res) => {

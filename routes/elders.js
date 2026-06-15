@@ -276,6 +276,159 @@ router.delete("/:id", (req, res) => {
   res.json({ code: 0, message: "删除成功" });
 });
 
+router.get("/:id/errand-account", (req, res) => {
+  const elder = db
+    .prepare("SELECT * FROM elders WHERE id = ?")
+    .get(req.params.id);
+  if (!elder)
+    return res.status(404).json({ code: 404, message: "老人档案不存在" });
+
+  let account = db
+    .prepare("SELECT * FROM errand_accounts WHERE elder_id = ?")
+    .get(req.params.id);
+  if (!account) {
+    db.prepare(
+      "INSERT INTO errand_accounts (elder_id, balance, total_paid, total_owed) VALUES (?, 0, 0, 0)",
+    ).run(req.params.id);
+    account = db
+      .prepare("SELECT * FROM errand_accounts WHERE elder_id = ?")
+      .get(req.params.id);
+  }
+
+  res.json({ code: 0, data: account });
+});
+
+router.get("/:id/errand-orders", (req, res) => {
+  const elder = db
+    .prepare("SELECT * FROM elders WHERE id = ?")
+    .get(req.params.id);
+  if (!elder)
+    return res.status(404).json({ code: 404, message: "老人档案不存在" });
+
+  const { status, date_from, date_to } = req.query;
+  let sql = `
+    SELECT eo.*,
+      s.name as steward_name, s.phone as steward_phone,
+      vp.plan_date, vp.time_slot,
+      (SELECT COUNT(*) FROM errand_items WHERE errand_order_id = eo.id) as item_count,
+      (SELECT COUNT(*) FROM errand_items WHERE errand_order_id = eo.id AND is_fulfilled = 1) as fulfilled_count
+    FROM errand_orders eo
+    LEFT JOIN stewards s ON eo.steward_id = s.id
+    LEFT JOIN visit_plans vp ON eo.plan_id = vp.id
+    WHERE eo.elder_id = ?
+  `;
+  const params = [req.params.id];
+
+  if (status) {
+    sql += " AND eo.status = ?";
+    params.push(status);
+  }
+  if (date_from) {
+    sql += " AND DATE(eo.created_at) >= ?";
+    params.push(date_from);
+  }
+  if (date_to) {
+    sql += " AND DATE(eo.created_at) <= ?";
+    params.push(date_to);
+  }
+
+  sql += " ORDER BY eo.created_at DESC";
+
+  const rows = db.prepare(sql).all(...params);
+
+  const totalActual = rows
+    .filter((r) => r.status === "delivered")
+    .reduce((sum, r) => sum + (r.total_actual || 0), 0);
+  const totalBudget = rows.reduce((sum, r) => sum + (r.total_budget || 0), 0);
+
+  res.json({
+    code: 0,
+    data: rows,
+    total: rows.length,
+    summary: {
+      total_orders: rows.length,
+      total_budget: totalBudget,
+      total_actual_spent: totalActual,
+    },
+  });
+});
+
+router.get("/:id/errand-account-logs", (req, res) => {
+  const elder = db
+    .prepare("SELECT * FROM elders WHERE id = ?")
+    .get(req.params.id);
+  if (!elder)
+    return res.status(404).json({ code: 404, message: "老人档案不存在" });
+
+  const { log_type, direction } = req.query;
+  let sql = `
+    SELECT eal.*, eo.total_budget, eo.total_actual, eo.status as order_status
+    FROM errand_account_logs eal
+    LEFT JOIN errand_orders eo ON eal.errand_order_id = eo.id
+    WHERE eal.elder_id = ?
+  `;
+  const params = [req.params.id];
+
+  if (log_type) {
+    sql += " AND eal.log_type = ?";
+    params.push(log_type);
+  }
+  if (direction) {
+    sql += " AND eal.direction = ?";
+    params.push(direction);
+  }
+
+  sql += " ORDER BY eal.created_at DESC";
+
+  const rows = db.prepare(sql).all(...params);
+  res.json({ code: 0, data: rows, total: rows.length });
+});
+
+router.post("/:id/errand-payment", (req, res) => {
+  const { amount, description } = req.body;
+  if (!amount || amount <= 0)
+    return res.status(400).json({ code: 400, message: "付款金额须大于0" });
+
+  const elder = db
+    .prepare("SELECT * FROM elders WHERE id = ?")
+    .get(req.params.id);
+  if (!elder)
+    return res.status(404).json({ code: 404, message: "老人档案不存在" });
+
+  let account = db
+    .prepare("SELECT * FROM errand_accounts WHERE elder_id = ?")
+    .get(req.params.id);
+  if (!account) {
+    db.prepare(
+      "INSERT INTO errand_accounts (elder_id, balance, total_paid, total_owed) VALUES (?, 0, 0, 0)",
+    ).run(req.params.id);
+    account = db
+      .prepare("SELECT * FROM errand_accounts WHERE elder_id = ?")
+      .get(req.params.id);
+  }
+
+  const tx = db.transaction(() => {
+    db.prepare(
+      "UPDATE errand_accounts SET total_paid = total_paid + ?, balance = balance + ?, updated_at = datetime('now', 'localtime') WHERE elder_id = ?",
+    ).run(amount, amount, req.params.id);
+
+    db.prepare(
+      "INSERT INTO errand_account_logs (elder_id, amount, direction, log_type, description) VALUES (?, ?, 'in', 'payment', ?)",
+    ).run(
+      req.params.id,
+      amount,
+      description || `家属代付 ¥${amount.toFixed(2)}`,
+    );
+  });
+
+  tx();
+
+  const updatedAccount = db
+    .prepare("SELECT * FROM errand_accounts WHERE elder_id = ?")
+    .get(req.params.id);
+  res.json({ code: 0, data: updatedAccount });
+});
+
 router.get("/:id/visit-history", (req, res) => {
   const { limit = 20, offset = 0 } = req.query;
   const rows = db

@@ -68,6 +68,27 @@ router.get("/overview", (req, res) => {
     )
     .get().cnt;
 
+  const errandTotal = db
+    .prepare(
+      "SELECT COUNT(*) as cnt FROM errand_orders WHERE DATE(created_at) BETWEEN ? AND ?",
+    )
+    .get(s, e).cnt;
+  const errandDelivered = db
+    .prepare(
+      "SELECT COUNT(*) as cnt FROM errand_orders WHERE DATE(created_at) BETWEEN ? AND ? AND status = 'delivered'",
+    )
+    .get(s, e).cnt;
+  const errandTotalActual = db
+    .prepare(
+      "SELECT COALESCE(SUM(total_actual), 0) as total FROM errand_orders WHERE DATE(created_at) BETWEEN ? AND ? AND status = 'delivered'",
+    )
+    .get(s, e).total;
+  const errandTotalBudget = db
+    .prepare(
+      "SELECT COALESCE(SUM(total_budget), 0) as total FROM errand_orders WHERE DATE(created_at) BETWEEN ? AND ?",
+    )
+    .get(s, e).total;
+
   const levelBreakdown = db
     .prepare(
       `
@@ -111,6 +132,20 @@ router.get("/overview", (req, res) => {
         resolution_rate:
           totalFollowups > 0
             ? Math.round((resolvedFollowups / totalFollowups) * 1000) / 10
+            : 0,
+      },
+      errands: {
+        total_orders: errandTotal,
+        delivered_orders: errandDelivered,
+        delivery_rate:
+          errandTotal > 0
+            ? Math.round((errandDelivered / errandTotal) * 1000) / 10
+            : 0,
+        total_budget: errandTotalBudget,
+        total_actual: errandTotalActual,
+        avg_order_amount:
+          errandDelivered > 0
+            ? Math.round((errandTotalActual / errandDelivered) * 100) / 100
             : 0,
       },
     },
@@ -200,7 +235,147 @@ router.get("/villages", (req, res) => {
   res.json({ code: 0, data });
 });
 
-router.get("/villages/:id", (req, res) => {
+router.get("/errands", (req, res) => {
+  const { start_date, end_date, village_id } = req.query;
+
+  const now = dayjs();
+  const defaultStart = now.subtract(30, "day").format("YYYY-MM-DD");
+  const defaultEnd = now.format("YYYY-MM-DD");
+  const s = start_date || defaultStart;
+  const e = end_date || defaultEnd;
+
+  if (village_id) {
+    const village = db
+      .prepare("SELECT * FROM villages WHERE id = ?")
+      .get(village_id);
+    if (!village)
+      return res.status(404).json({ code: 404, message: "村落不存在" });
+
+    const stats = db
+      .prepare(
+        `
+      SELECT
+        COUNT(*) as total_orders,
+        SUM(CASE WHEN eo.status = 'delivered' THEN 1 ELSE 0 END) as delivered_orders,
+        SUM(CASE WHEN eo.status = 'pending' THEN 1 ELSE 0 END) as pending_orders,
+        SUM(CASE WHEN eo.status = 'accepted' THEN 1 ELSE 0 END) as accepted_orders,
+        SUM(CASE WHEN eo.status = 'purchasing' THEN 1 ELSE 0 END) as purchasing_orders,
+        SUM(CASE WHEN eo.status = 'cancelled' THEN 1 ELSE 0 END) as cancelled_orders,
+        COALESCE(SUM(eo.total_budget), 0) as total_budget,
+        COALESCE(SUM(CASE WHEN eo.status = 'delivered' THEN eo.total_actual ELSE 0 END), 0) as total_actual,
+        COALESCE(SUM(CASE WHEN eo.status = 'delivered' THEN eo.total_actual ELSE 0 END), 0) / NULLIF(SUM(CASE WHEN eo.status = 'delivered' THEN 1 ELSE 0 END), 0) as avg_actual
+      FROM errand_orders eo
+      LEFT JOIN elders e ON eo.elder_id = e.id
+      WHERE e.village_id = ? AND DATE(eo.created_at) BETWEEN ? AND ?
+    `,
+      )
+      .get(village_id, s, e);
+
+    const topItems = db
+      .prepare(
+        `
+      SELECT ei.item_name, COUNT(*) as order_count, SUM(ei.quantity) as total_quantity,
+        AVG(ei.actual_price) as avg_price
+      FROM errand_items ei
+      LEFT JOIN errand_orders eo ON ei.errand_order_id = eo.id
+      LEFT JOIN elders e ON eo.elder_id = e.id
+      WHERE e.village_id = ? AND DATE(eo.created_at) BETWEEN ? AND ? AND eo.status = 'delivered'
+      GROUP BY ei.item_name
+      ORDER BY order_count DESC
+      LIMIT 10
+    `,
+      )
+      .all(village_id, s, e);
+
+    const elderErrands = db
+      .prepare(
+        `
+      SELECT e.id as elder_id, e.name as elder_name,
+        COUNT(eo.id) as order_count,
+        COALESCE(SUM(eo.total_budget), 0) as total_budget,
+        COALESCE(SUM(CASE WHEN eo.status = 'delivered' THEN eo.total_actual ELSE 0 END), 0) as total_actual,
+        ea.balance as account_balance, ea.total_owed, ea.total_paid
+      FROM elders e
+      LEFT JOIN errand_orders eo ON e.id = eo.elder_id AND DATE(eo.created_at) BETWEEN ? AND ?
+      LEFT JOIN errand_accounts ea ON e.id = ea.elder_id
+      WHERE e.village_id = ?
+      GROUP BY e.id
+      HAVING order_count > 0
+      ORDER BY total_actual DESC
+    `,
+      )
+      .all(s, e, village_id);
+
+    res.json({
+      code: 0,
+      data: {
+        village: { id: village.id, name: village.name },
+        period: { start_date: s, end_date: e },
+        summary: {
+          total_orders: stats.total_orders || 0,
+          delivered_orders: stats.delivered_orders || 0,
+          pending_orders: stats.pending_orders || 0,
+          accepted_orders: stats.accepted_orders || 0,
+          purchasing_orders: stats.purchasing_orders || 0,
+          cancelled_orders: stats.cancelled_orders || 0,
+          total_budget: Math.round((stats.total_budget || 0) * 100) / 100,
+          total_actual: Math.round((stats.total_actual || 0) * 100) / 100,
+          avg_actual: Math.round((stats.avg_actual || 0) * 100) / 100,
+        },
+        top_items: topItems,
+        elder_errands: elderErrands.map((r) => ({
+          ...r,
+          total_budget: Math.round((r.total_budget || 0) * 100) / 100,
+          total_actual: Math.round((r.total_actual || 0) * 100) / 100,
+          account_balance: Math.round((r.account_balance || 0) * 100) / 100,
+          total_owed: Math.round((r.total_owed || 0) * 100) / 100,
+          total_paid: Math.round((r.total_paid || 0) * 100) / 100,
+        })),
+      },
+    });
+  }
+
+  const rows = db
+    .prepare(
+      `
+    SELECT
+      v.id, v.name,
+      COUNT(eo.id) as total_orders,
+      SUM(CASE WHEN eo.status = 'delivered' THEN 1 ELSE 0 END) as delivered_orders,
+      SUM(CASE WHEN eo.status = 'pending' THEN 1 ELSE 0 END) as pending_orders,
+      SUM(CASE WHEN eo.status = 'cancelled' THEN 1 ELSE 0 END) as cancelled_orders,
+      COALESCE(SUM(eo.total_budget), 0) as total_budget,
+      COALESCE(SUM(CASE WHEN eo.status = 'delivered' THEN eo.total_actual ELSE 0 END), 0) as total_actual,
+      COUNT(DISTINCT eo.elder_id) as served_elders
+    FROM villages v
+    LEFT JOIN elders e ON v.id = e.village_id
+    LEFT JOIN errand_orders eo ON e.id = eo.elder_id AND DATE(eo.created_at) BETWEEN ? AND ?
+    GROUP BY v.id
+    ORDER BY total_orders DESC
+  `,
+    )
+    .all(s, e);
+
+  const data = rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    total_orders: r.total_orders || 0,
+    delivered_orders: r.delivered_orders || 0,
+    pending_orders: r.pending_orders || 0,
+    cancelled_orders: r.cancelled_orders || 0,
+    total_budget: Math.round((r.total_budget || 0) * 100) / 100,
+    total_actual: Math.round((r.total_actual || 0) * 100) / 100,
+    served_elders: r.served_elders || 0,
+    avg_order_actual:
+      r.delivered_orders > 0
+        ? Math.round(((r.total_actual || 0) / r.delivered_orders) * 100) / 100
+        : 0,
+  }));
+
+  res.json({ code: 0, data });
+});
+
+router.get("/stewards", (req, res) => {
   const { start_date, end_date } = req.query;
 
   const now = dayjs();

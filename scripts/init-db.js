@@ -117,6 +117,68 @@ const initTables = () => {
       FOREIGN KEY (elder_id) REFERENCES elders(id)
     );
 
+    CREATE TABLE IF NOT EXISTS errand_orders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      elder_id INTEGER NOT NULL,
+      submitted_by TEXT CHECK(submitted_by IN ('elder', 'family')) DEFAULT 'elder',
+      submitter_name TEXT,
+      submitter_phone TEXT,
+      steward_id INTEGER,
+      plan_id INTEGER,
+      visit_record_id INTEGER,
+      status TEXT DEFAULT 'pending' CHECK(status IN ('pending', 'accepted', 'purchasing', 'delivered', 'cancelled')),
+      total_budget REAL DEFAULT 0,
+      total_actual REAL DEFAULT 0,
+      is_fully_fulfilled INTEGER DEFAULT 0,
+      unfulfilled_reason TEXT,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now', 'localtime')),
+      updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+      FOREIGN KEY (elder_id) REFERENCES elders(id),
+      FOREIGN KEY (steward_id) REFERENCES stewards(id),
+      FOREIGN KEY (plan_id) REFERENCES visit_plans(id),
+      FOREIGN KEY (visit_record_id) REFERENCES visit_records(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS errand_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      errand_order_id INTEGER NOT NULL,
+      item_name TEXT NOT NULL,
+      quantity TEXT DEFAULT '1',
+      budget_price REAL DEFAULT 0,
+      actual_price REAL,
+      is_fulfilled INTEGER DEFAULT 0,
+      unfulfilled_reason TEXT,
+      remark TEXT,
+      created_at TEXT DEFAULT (datetime('now', 'localtime')),
+      FOREIGN KEY (errand_order_id) REFERENCES errand_orders(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS errand_accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      elder_id INTEGER NOT NULL UNIQUE,
+      balance REAL DEFAULT 0,
+      total_paid REAL DEFAULT 0,
+      total_owed REAL DEFAULT 0,
+      last_settled_at TEXT,
+      created_at TEXT DEFAULT (datetime('now', 'localtime')),
+      updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+      FOREIGN KEY (elder_id) REFERENCES elders(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS errand_account_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      elder_id INTEGER NOT NULL,
+      errand_order_id INTEGER,
+      amount REAL NOT NULL,
+      direction TEXT CHECK(direction IN ('in', 'out')) NOT NULL,
+      log_type TEXT CHECK(log_type IN ('purchase', 'payment', 'settlement', 'adjustment')) NOT NULL,
+      description TEXT,
+      created_at TEXT DEFAULT (datetime('now', 'localtime')),
+      FOREIGN KEY (elder_id) REFERENCES elders(id),
+      FOREIGN KEY (errand_order_id) REFERENCES errand_orders(id)
+    );
+
     CREATE TABLE IF NOT EXISTS attention_level_configs (
       level INTEGER PRIMARY KEY,
       name TEXT NOT NULL,

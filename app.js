@@ -72,11 +72,28 @@ app.get("/", (req, res) => {
         "PUT /api/followups/:id/resolve": "结案",
         "PUT /api/followups/:id/close": "关闭",
       },
+      代购服务: {
+        "GET /api/errands":
+          "代购单列表（支持 elder_id, steward_id, village_id, status, submitted_by, plan_id, visit_record_id 筛选）",
+        "GET /api/errands/:id": "代购单详情（含明细）",
+        "POST /api/errands": "提交代购清单",
+        "PUT /api/errands/:id/accept": "管家接单",
+        "PUT /api/errands/:id/start-purchase": "开始采购",
+        "PUT /api/errands/:id/fulfill": "采购回填（实付金额、是否买齐）",
+        "PUT /api/errands/:id/cancel": "取消代购",
+        "PUT /api/errands/:id/link-visit": "关联上门计划/服务记录",
+        "GET /api/errands/:id/items": "代购明细列表",
+        "GET /api/elders/:id/errand-account": "老人代购账户",
+        "GET /api/elders/:id/errand-orders": "老人代购单列表（含累计花费）",
+        "GET /api/elders/:id/errand-account-logs": "老人代购账户流水",
+        "POST /api/elders/:id/errand-payment": "家属代付/还款",
+      },
       统计报表: {
         "GET /api/stats/overview": "系统总览统计",
         "GET /api/stats/villages": "按村落统计（覆盖率、频次、异常处理率）",
         "GET /api/stats/villages/:id": "单村落详细统计",
         "GET /api/stats/stewards": "管家工作量统计",
+        "GET /api/stats/errands": "代购统计（支持 village_id 按村落明细）",
       },
     },
     task_status_flow:
@@ -89,6 +106,7 @@ app.use("/api/elders", require("./routes/elders"));
 app.use("/api/plans", require("./routes/plans"));
 app.use("/api/records", require("./routes/records"));
 app.use("/api/followups", require("./routes/followups"));
+app.use("/api/errands", require("./routes/errands"));
 app.use("/api/stats", require("./routes/stats"));
 
 app.use((req, res) => {

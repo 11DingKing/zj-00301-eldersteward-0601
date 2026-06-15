@@ -343,6 +343,338 @@ const seed = () => {
   }
 
   console.log(`插入上门计划数据: ${planCount} 条 ✓`);
+
+  const insertErrandOrder = db.prepare(`
+    INSERT INTO errand_orders (elder_id, submitted_by, submitter_name, submitter_phone, steward_id, plan_id, visit_record_id, status, total_budget, total_actual, is_fully_fulfilled, unfulfilled_reason, notes, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const insertErrandItem = db.prepare(`
+    INSERT INTO errand_items (errand_order_id, item_name, quantity, budget_price, actual_price, is_fulfilled, unfulfilled_reason, remark)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const insertErrandAccount = db.prepare(`
+    INSERT INTO errand_accounts (elder_id, balance, total_paid, total_owed)
+    VALUES (?, ?, ?, ?)
+  `);
+
+  const insertErrandAccountLog = db.prepare(`
+    INSERT INTO errand_account_logs (elder_id, errand_order_id, amount, direction, log_type, description, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const errandSeeds = [
+    {
+      elderIdx: 0,
+      submitted_by: "family",
+      submitter_name: "张明",
+      submitter_phone: "137****4001",
+      status: "delivered",
+      items: [
+        {
+          item_name: "降压药（氨氯地平）",
+          quantity: "2盒",
+          budget_price: 36,
+          actual_price: 34,
+          is_fulfilled: 1,
+        },
+        {
+          item_name: "酱油",
+          quantity: "1瓶",
+          budget_price: 10,
+          actual_price: 9,
+          is_fulfilled: 1,
+        },
+      ],
+    },
+    {
+      elderIdx: 0,
+      submitted_by: "elder",
+      submitter_name: "张大爷",
+      submitter_phone: "无",
+      status: "delivered",
+      items: [
+        {
+          item_name: "卫生纸",
+          quantity: "1提",
+          budget_price: 15,
+          actual_price: 14,
+          is_fulfilled: 1,
+        },
+        {
+          item_name: "牙膏",
+          quantity: "1支",
+          budget_price: 8,
+          actual_price: 8,
+          is_fulfilled: 1,
+        },
+        {
+          item_name: "盐",
+          quantity: "2袋",
+          budget_price: 4,
+          actual_price: 3,
+          is_fulfilled: 1,
+        },
+      ],
+    },
+    {
+      elderIdx: 1,
+      submitted_by: "family",
+      submitter_name: "李小红",
+      submitter_phone: "138****5001",
+      status: "delivered",
+      items: [
+        {
+          item_name: "降糖药（二甲双胍）",
+          quantity: "3盒",
+          budget_price: 45,
+          actual_price: 42,
+          is_fulfilled: 1,
+        },
+        {
+          item_name: "大米",
+          quantity: "10斤",
+          budget_price: 30,
+          actual_price: 28,
+          is_fulfilled: 1,
+        },
+        {
+          item_name: "洗衣液",
+          quantity: "1瓶",
+          budget_price: 15,
+          actual_price: 0,
+          is_fulfilled: 0,
+          unfulfilled_reason: "超市缺货",
+        },
+      ],
+    },
+    {
+      elderIdx: 2,
+      submitted_by: "family",
+      submitter_name: "王建国",
+      submitter_phone: "139****6001",
+      status: "delivered",
+      items: [
+        {
+          item_name: "降压药（硝苯地平）",
+          quantity: "2盒",
+          budget_price: 28,
+          actual_price: 26,
+          is_fulfilled: 1,
+        },
+        {
+          item_name: "成人纸尿裤",
+          quantity: "1包",
+          budget_price: 50,
+          actual_price: 48,
+          is_fulfilled: 1,
+        },
+        {
+          item_name: "牛奶",
+          quantity: "1箱",
+          budget_price: 45,
+          actual_price: 43,
+          is_fulfilled: 1,
+        },
+      ],
+    },
+    {
+      elderIdx: 4,
+      submitted_by: "elder",
+      submitter_name: "刘大爷",
+      submitter_phone: "136****3003",
+      status: "accepted",
+      items: [
+        {
+          item_name: "食用油",
+          quantity: "1桶",
+          budget_price: 55,
+          actual_price: null,
+          is_fulfilled: 0,
+        },
+        {
+          item_name: "酱油",
+          quantity: "1瓶",
+          budget_price: 10,
+          actual_price: null,
+          is_fulfilled: 0,
+        },
+      ],
+    },
+    {
+      elderIdx: 5,
+      submitted_by: "family",
+      submitter_name: "陈小明",
+      submitter_phone: "136****7001",
+      status: "pending",
+      items: [
+        {
+          item_name: "胰岛素笔芯",
+          quantity: "1支",
+          budget_price: 65,
+          actual_price: null,
+          is_fulfilled: 0,
+        },
+        {
+          item_name: "酒精棉片",
+          quantity: "1盒",
+          budget_price: 12,
+          actual_price: null,
+          is_fulfilled: 0,
+        },
+      ],
+    },
+    {
+      elderIdx: 8,
+      submitted_by: "family",
+      submitter_name: "周小军",
+      submitter_phone: "136****8001",
+      status: "delivered",
+      items: [
+        {
+          item_name: "流食营养粉",
+          quantity: "2罐",
+          budget_price: 120,
+          actual_price: 115,
+          is_fulfilled: 1,
+        },
+        {
+          item_name: "成人纸尿裤",
+          quantity: "2包",
+          budget_price: 100,
+          actual_price: 96,
+          is_fulfilled: 1,
+        },
+        {
+          item_name: "湿巾",
+          quantity: "3包",
+          budget_price: 24,
+          actual_price: 22,
+          is_fulfilled: 1,
+        },
+      ],
+    },
+    {
+      elderIdx: 7,
+      submitted_by: "elder",
+      submitter_name: "黄奶奶",
+      submitter_phone: "136****3005",
+      status: "purchasing",
+      items: [
+        {
+          item_name: "胃药（奥美拉唑）",
+          quantity: "1盒",
+          budget_price: 22,
+          actual_price: null,
+          is_fulfilled: 0,
+        },
+        {
+          item_name: "醋",
+          quantity: "1瓶",
+          budget_price: 6,
+          actual_price: null,
+          is_fulfilled: 0,
+        },
+      ],
+    },
+  ];
+
+  let errandCount = 0;
+  for (const es of errandSeeds) {
+    const elderId = elderIds[es.elderIdx].id;
+    const villageIdx = eldersData[es.elderIdx].villageIdx;
+    const stewardId = stewardIds[villageIdx];
+
+    const totalBudget = es.items.reduce((s, i) => s + (i.budget_price || 0), 0);
+    const totalActual =
+      es.status === "delivered"
+        ? es.items.reduce((s, i) => s + (i.actual_price || 0), 0)
+        : 0;
+    const isFullyFulfilled =
+      es.status === "delivered" ? es.items.every((i) => i.is_fulfilled) : 0;
+
+    const createdAt = dayjs()
+      .subtract(Math.floor(Math.random() * 15), "day")
+      .format("YYYY-MM-DD HH:mm:ss");
+
+    const orderId = insertErrandOrder.run(
+      elderId,
+      es.submitted_by,
+      es.submitter_name,
+      es.submitter_phone,
+      es.status !== "pending" ? stewardId : null,
+      null,
+      null,
+      es.status,
+      totalBudget,
+      totalActual,
+      isFullyFulfilled ? 1 : 0,
+      isFullyFulfilled ? "" : es.status === "delivered" ? "部分缺货" : "",
+      "",
+      createdAt,
+    ).lastInsertRowid;
+
+    for (const item of es.items) {
+      insertErrandItem.run(
+        orderId,
+        item.item_name,
+        item.quantity,
+        item.budget_price,
+        item.actual_price,
+        item.is_fulfilled,
+        item.unfulfilled_reason || "",
+        "",
+      );
+    }
+
+    if (es.status === "delivered" && totalActual > 0) {
+      const accountExists = db
+        .prepare("SELECT id FROM errand_accounts WHERE elder_id = ?")
+        .get(elderId);
+      if (!accountExists) {
+        insertErrandAccount.run(elderId, 0, 0, 0);
+      }
+
+      db.prepare(
+        "UPDATE errand_accounts SET total_owed = total_owed + ?, balance = balance - ? WHERE elder_id = ?",
+      ).run(totalActual, totalActual, elderId);
+
+      insertErrandAccountLog.run(
+        elderId,
+        orderId,
+        totalActual,
+        "out",
+        "purchase",
+        `代购消费 ¥${totalActual.toFixed(2)}`,
+        createdAt,
+      );
+
+      const paymentAmount = Math.round(
+        totalActual * (0.3 + Math.random() * 0.7),
+      );
+      if (paymentAmount > 0) {
+        db.prepare(
+          "UPDATE errand_accounts SET total_paid = total_paid + ?, balance = balance + ? WHERE elder_id = ?",
+        ).run(paymentAmount, paymentAmount, elderId);
+
+        insertErrandAccountLog.run(
+          elderId,
+          orderId,
+          paymentAmount,
+          "in",
+          "payment",
+          `家属代付 ¥${paymentAmount.toFixed(2)}`,
+          dayjs(createdAt).add(1, "day").format("YYYY-MM-DD HH:mm:ss"),
+        );
+      }
+    }
+
+    errandCount++;
+  }
+
+  console.log(`插入代购数据: ${errandCount} 单 ✓`);
+
   console.log("\n=== 种子数据初始化完成 ===");
   console.log(`- 村落: ${villages.length} 个`);
   console.log(`- 管家: ${stewards.length} 位`);
@@ -351,6 +683,7 @@ const seed = () => {
     `- 老人: ${eldersData.length} 位（其中独居 ${eldersData.filter((e) => e.is_living_alone).length} 位）`,
   );
   console.log(`- 上门计划: ${planCount} 条（含本周和下周）`);
+  console.log(`- 代购单: ${errandCount} 单`);
 };
 
 if (require.main === module) {
