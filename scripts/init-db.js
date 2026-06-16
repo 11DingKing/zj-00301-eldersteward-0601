@@ -111,10 +111,13 @@ const initTables = () => {
       follow_up_result TEXT,
       follow_up_date TEXT,
       due_date TEXT,
+      escalation_note TEXT,
+      escalated_from_village_id INTEGER,
       created_at TEXT DEFAULT (datetime('now', 'localtime')),
       updated_at TEXT DEFAULT (datetime('now', 'localtime')),
       FOREIGN KEY (visit_record_id) REFERENCES visit_records(id),
-      FOREIGN KEY (elder_id) REFERENCES elders(id)
+      FOREIGN KEY (elder_id) REFERENCES elders(id),
+      FOREIGN KEY (escalated_from_village_id) REFERENCES villages(id)
     );
 
     CREATE TABLE IF NOT EXISTS errand_orders (
@@ -187,6 +190,17 @@ const initTables = () => {
       conditions TEXT
     );
   `);
+
+  const afColumns = db.prepare("PRAGMA table_info(abnormal_followups)").all();
+  const afColNames = afColumns.map((c) => c.name);
+  if (!afColNames.includes("escalation_note")) {
+    db.exec("ALTER TABLE abnormal_followups ADD COLUMN escalation_note TEXT");
+  }
+  if (!afColNames.includes("escalated_from_village_id")) {
+    db.exec(
+      "ALTER TABLE abnormal_followups ADD COLUMN escalated_from_village_id INTEGER REFERENCES villages(id)",
+    );
+  }
 
   const serviceItems = [
     ["血压测量", "健康检查", "测量收缩压和舒张压"],

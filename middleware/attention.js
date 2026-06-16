@@ -41,7 +41,7 @@ const determineAbnormal = (record) => {
   }
   if (
     body_condition &&
-    ["身体不适", "头晕", "胸痛", "呼吸困难", "意识模糊"].some((k) =>
+    ["身体不适", "头晕", "胸痛", "胸闷", "呼吸困难", "意识模糊"].some((k) =>
       body_condition.includes(k),
     )
   ) {

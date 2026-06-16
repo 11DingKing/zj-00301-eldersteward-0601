@@ -24,6 +24,7 @@ const buildFollowupDetail = (row) => {
     priority_text: priorityTextMap[row.priority] || row.priority,
     assigned_to_type_text:
       row.assigned_to_type === "steward" ? "养老管家" : "村医",
+    is_escalated: !!(row.escalation_note || row.escalated_from_village_id),
   };
 };
 
@@ -36,6 +37,7 @@ router.get("/", (req, res) => {
     assigned_to_id,
     village_id,
     overdue,
+    is_escalated,
   } = req.query;
 
   let sql = `
@@ -84,9 +86,12 @@ router.get("/", (req, res) => {
     sql +=
       " AND af.due_date < date('now', 'localtime') AND af.status IN ('pending', 'in_progress')";
   }
+  if (is_escalated === "true") {
+    sql += " AND af.escalation_note IS NOT NULL AND af.escalation_note != ''";
+  }
 
   sql +=
-    ' ORDER BY CASE af.priority WHEN "urgent" THEN 1 WHEN "normal" THEN 2 ELSE 3 END, af.created_at DESC';
+    " ORDER BY CASE af.priority WHEN 'urgent' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, af.created_at DESC";
 
   const rows = db.prepare(sql).all(...params);
   const data = rows.map((r) => buildFollowupDetail(r));
@@ -125,6 +130,11 @@ router.get("/stats", (req, res) => {
   `,
     )
     .get().cnt;
+  const escalated = db
+    .prepare(
+      "SELECT COUNT(*) as cnt FROM abnormal_followups WHERE escalation_note IS NOT NULL AND escalation_note != ''",
+    )
+    .get().cnt;
 
   res.json({
     code: 0,
@@ -135,6 +145,7 @@ router.get("/stats", (req, res) => {
       resolved,
       urgent_pending: urgent,
       overdue,
+      escalated,
       resolved_rate: total > 0 ? Math.round((resolved / total) * 1000) / 10 : 0,
     },
   });
@@ -149,6 +160,7 @@ router.get("/:id", (req, res) => {
       e.phone as elder_phone, e.address as elder_address,
       e.is_living_alone, e.is_advanced_age, e.is_disabled, e.chronic_disease,
       v.name as village_name, v.is_remote as village_is_remote,
+      ev.name as escalated_from_village_name,
       CASE WHEN af.assigned_to_type = 'steward' THEN s.name ELSE d.name END as assignee_name,
       CASE WHEN af.assigned_to_type = 'steward' THEN s.phone ELSE d.phone END as assignee_phone,
       CASE WHEN af.assigned_to_type = 'steward' THEN s.service_scope ELSE d.clinic END as assignee_info,
@@ -159,8 +171,9 @@ router.get("/:id", (req, res) => {
     LEFT JOIN villages v ON e.village_id = v.id
     LEFT JOIN stewards s ON af.assigned_to_type = 'steward' AND af.assigned_to_id = s.id
     LEFT JOIN village_doctors d ON af.assigned_to_type = 'doctor' AND af.assigned_to_id = d.id
-    LEFT JOIN visit_records vr ON af.visit_record_id = vr.id
-    WHERE af.id = ?
+      LEFT JOIN villages ev ON af.escalated_from_village_id = ev.id
+      LEFT JOIN visit_records vr ON af.visit_record_id = vr.id
+      WHERE af.id = ?
   `,
     )
     .get(req.params.id);
@@ -198,6 +211,8 @@ router.post("/", (req, res) => {
 
   let actualAssigneeType = assigned_to_type || "steward";
   let actualAssigneeId = assigned_to_id;
+  let escalationNote = null;
+  let escalatedFromVillageId = null;
 
   if (!actualAssigneeId) {
     if (actualAssigneeType === "steward") {
@@ -212,16 +227,53 @@ router.post("/", (req, res) => {
         .get(elder_id);
       if (steward) actualAssigneeId = steward.id;
     } else {
-      const doctor = db
+      const elder = db
         .prepare(
-          `
-        SELECT d.id FROM village_doctors d
-        LEFT JOIN elders e ON d.village_id = e.village_id
-        WHERE e.id = ? LIMIT 1
-      `,
+          "SELECT e.village_id, v.district FROM elders e LEFT JOIN villages v ON e.village_id = v.id WHERE e.id = ?",
         )
         .get(elder_id);
-      if (doctor) actualAssigneeId = doctor.id;
+
+      const doctor = db
+        .prepare("SELECT id FROM village_doctors WHERE village_id = ? LIMIT 1")
+        .get(elder.village_id);
+
+      if (doctor) {
+        actualAssigneeId = doctor.id;
+      } else {
+        escalatedFromVillageId = elder.village_id;
+
+        const nearbyDoctor = db
+          .prepare(
+            `SELECT vd.id, vd.village_id FROM village_doctors vd
+             LEFT JOIN villages v ON vd.village_id = v.id
+             WHERE v.district = ? AND vd.village_id != ?
+             ORDER BY v.distance_km ASC LIMIT 1`,
+          )
+          .get(elder.district, elder.village_id);
+
+        if (nearbyDoctor) {
+          actualAssigneeId = nearbyDoctor.id;
+          escalationNote = "本村无村医，已转派至同乡邻近村医处理";
+        } else {
+          const anyDoctor = db
+            .prepare("SELECT id FROM village_doctors LIMIT 1")
+            .get();
+          if (anyDoctor) {
+            actualAssigneeId = anyDoctor.id;
+            escalationNote = "本村及同乡无村医，已转派至其他乡村医处理";
+          } else {
+            actualAssigneeType = "steward";
+            const steward = db
+              .prepare(
+                "SELECT s.id FROM stewards s LEFT JOIN elders e ON s.village_id = e.village_id WHERE e.id = ? LIMIT 1",
+              )
+              .get(elder_id);
+            if (steward) actualAssigneeId = steward.id;
+            escalationNote =
+              "本村无村医且无可转派村医，已指派管家先行处理，请尽快联系上级医疗机构";
+          }
+        }
+      }
     }
   }
 
@@ -229,7 +281,7 @@ router.post("/", (req, res) => {
   const actualDueDate =
     due_date ||
     dayjs()
-      .add(actualPriority === "urgent" ? 1 : 2, "day")
+      .add(actualPriority === "urgent" ? (escalationNote ? 0 : 1) : 2, "day")
       .format("YYYY-MM-DD");
 
   const tx = db.transaction(() => {
@@ -237,8 +289,8 @@ router.post("/", (req, res) => {
       .prepare(
         `
       INSERT INTO abnormal_followups (visit_record_id, elder_id, abnormal_type, description,
-        assigned_to_type, assigned_to_id, priority, status, due_date)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+        assigned_to_type, assigned_to_id, priority, status, due_date, escalation_note, escalated_from_village_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
     `,
       )
       .run(
@@ -250,6 +302,8 @@ router.post("/", (req, res) => {
         actualAssigneeId,
         actualPriority,
         actualDueDate,
+        escalationNote,
+        escalatedFromVillageId,
       );
 
     db.prepare(`UPDATE visit_records SET has_abnormal = 1 WHERE id = ?`).run(
@@ -281,13 +335,56 @@ router.put("/:id/assign", (req, res) => {
   if (!existing)
     return res.status(404).json({ code: 404, message: "跟进记录不存在" });
 
+  let escalationNote = existing.escalation_note;
+  let escalatedFromVillageId = existing.escalated_from_village_id;
+  let priority = existing.priority;
+
+  if (assigned_to_type === "doctor" && existing.assigned_to_type !== "doctor") {
+    const elder = db
+      .prepare(
+        "SELECT e.village_id, v.district FROM elders e LEFT JOIN villages v ON e.village_id = v.id WHERE e.id = ?",
+      )
+      .get(existing.elder_id);
+    const doctorVillage = db
+      .prepare("SELECT village_id FROM village_doctors WHERE id = ?")
+      .get(assigned_to_id);
+
+    if (doctorVillage && doctorVillage.village_id !== elder.village_id) {
+      escalatedFromVillageId = elder.village_id;
+      escalationNote = escalationNote
+        ? escalationNote + "；转派至邻近村医"
+        : "本村无村医，已转派至邻近村医处理";
+    }
+
+    if (priority !== "urgent") {
+      priority = "urgent";
+    }
+  }
+
+  let dueDate = existing.due_date;
+  if (priority === "urgent" && existing.priority !== "urgent") {
+    dueDate = dayjs()
+      .add(escalationNote ? 0 : 1, "day")
+      .format("YYYY-MM-DD");
+  }
+
   db.prepare(
     `
     UPDATE abnormal_followups SET
-      assigned_to_type = ?, assigned_to_id = ?, updated_at = datetime('now', 'localtime')
+      assigned_to_type = ?, assigned_to_id = ?, priority = ?,
+      due_date = ?, escalation_note = ?, escalated_from_village_id = ?,
+      updated_at = datetime('now', 'localtime')
     WHERE id = ?
   `,
-  ).run(assigned_to_type, assigned_to_id, req.params.id);
+  ).run(
+    assigned_to_type,
+    assigned_to_id,
+    priority,
+    dueDate,
+    escalationNote,
+    escalatedFromVillageId,
+    req.params.id,
+  );
 
   res.json({ code: 0, message: "指派成功" });
 });

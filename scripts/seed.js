@@ -67,7 +67,6 @@ const seed = () => {
     ["孙村医", "139****2002", villageIds[1], "雾峰村卫生室"],
     ["周村医", "139****2003", villageIds[2], "溪口村卫生室"],
     ["吴村医", "139****2004", villageIds[3], "松林村卫生室"],
-    ["郑村医", "139****2005", villageIds[4], "石寨村卫生室"],
   ];
   doctors.map((d) => insertDoctor.run(...d));
   console.log(`插入村医数据: ${doctors.length} 位 ✓`);

@@ -204,44 +204,83 @@ router.post("/", (req, res) => {
     ).run(newPlanStatus, plan_id);
 
     let followupId = null;
+    let followupPriority = "normal";
+    let followupEscalationNote = null;
+
     if (has_abnormal) {
       const elder = db
-        .prepare("SELECT village_id, attention_level FROM elders WHERE id = ?")
+        .prepare(
+          "SELECT e.village_id, e.attention_level, v.district, v.is_remote FROM elders e LEFT JOIN villages v ON e.village_id = v.id WHERE e.id = ?",
+        )
         .get(elder_id);
       let assigned_to_type = "steward";
       let assigned_to_id = steward_id;
       let priority = "normal";
+      let escalationNote = null;
+      let escalatedFromVillageId = null;
 
-      if (
+      const isUrgentCondition =
         elder.attention_level >= 3 ||
         (blood_pressure_systolic && blood_pressure_systolic >= 180) ||
         (body_condition &&
-          ["胸痛", "呼吸困难", "意识模糊"].some((k) =>
+          ["胸痛", "胸闷", "呼吸困难", "意识模糊"].some((k) =>
             body_condition.includes(k),
-          ))
-      ) {
+          ));
+
+      if (isUrgentCondition) {
+        priority = "urgent";
+
         const doctor = db
           .prepare(
             "SELECT id FROM village_doctors WHERE village_id = ? LIMIT 1",
           )
           .get(elder.village_id);
+
         if (doctor) {
           assigned_to_type = "doctor";
           assigned_to_id = doctor.id;
-          priority = "urgent";
+        } else {
+          escalatedFromVillageId = elder.village_id;
+
+          const nearbyDoctor = db
+            .prepare(
+              `SELECT vd.id, vd.village_id FROM village_doctors vd
+               LEFT JOIN villages v ON vd.village_id = v.id
+               WHERE v.district = ? AND vd.village_id != ?
+               ORDER BY v.distance_km ASC LIMIT 1`,
+            )
+            .get(elder.district, elder.village_id);
+
+          if (nearbyDoctor) {
+            assigned_to_type = "doctor";
+            assigned_to_id = nearbyDoctor.id;
+            escalationNote = "本村无村医，已转派至同乡邻近村医紧急处理";
+          } else {
+            const anyDoctor = db
+              .prepare("SELECT id FROM village_doctors LIMIT 1")
+              .get();
+            if (anyDoctor) {
+              assigned_to_type = "doctor";
+              assigned_to_id = anyDoctor.id;
+              escalationNote = "本村及同乡无村医，已转派至其他乡村医紧急处理";
+            } else {
+              escalationNote =
+                "本村无村医且无可转派村医，紧急指派管家先行处理，请立即联系上级医疗机构";
+            }
+          }
         }
       }
 
       const dueDate = dayjs()
-        .add(priority === "urgent" ? 1 : 2, "day")
+        .add(priority === "urgent" ? (escalationNote ? 0 : 1) : 2, "day")
         .format("YYYY-MM-DD");
 
       const followupResult = db
         .prepare(
           `
         INSERT INTO abnormal_followups (visit_record_id, elder_id, abnormal_type, description,
-          assigned_to_type, assigned_to_id, priority, status, due_date)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+          assigned_to_type, assigned_to_id, priority, status, due_date, escalation_note, escalated_from_village_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
       `,
         )
         .run(
@@ -255,14 +294,20 @@ router.post("/", (req, res) => {
           assigned_to_id,
           priority,
           dueDate,
+          escalationNote,
+          escalatedFromVillageId,
         );
       followupId = followupResult.lastInsertRowid;
+      followupPriority = priority;
+      followupEscalationNote = escalationNote;
     }
 
     return {
       recordId: result.lastInsertRowid,
       followupId,
       planStatus: newPlanStatus,
+      escalationNote: followupEscalationNote,
+      priority: followupPriority,
     };
   });
 
@@ -276,6 +321,8 @@ router.post("/", (req, res) => {
       has_abnormal: has_abnormal === 1,
       abnormal_description: finalAbnormalDesc,
       followup_id: result.followupId,
+      escalation_note: result.escalationNote,
+      priority: result.priority,
     },
   });
 });
